@@ -1708,6 +1708,7 @@ body.is-resizing-panel * {
 
 .header-text-button,
 .account-button,
+.admin-entry-button,
 .library-button {
   min-height: 38px;
   padding: 0 14px;
@@ -1718,6 +1719,14 @@ body.is-resizing-panel * {
   cursor: pointer;
   white-space: nowrap;
   font-size: 12px;
+}
+
+.admin-entry-button {
+  color: #151006;
+  background: linear-gradient(135deg, #f0c978, #b58a4c);
+  border-color: rgba(240, 201, 120, 0.45);
+  font-weight: 900;
+  letter-spacing: 0.08em;
 }
 
 .account-button {
@@ -2116,6 +2125,172 @@ body.is-resizing-panel * {
   text-align: center;
   font-size: 11px;
   letter-spacing: 0.16em;
+}
+
+.admin-panel {
+  width: min(1180px, 96vw);
+  max-height: min(820px, 92vh);
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 18px;
+  padding: 28px;
+  color: #d8d9df;
+  background:
+    radial-gradient(circle at 88% 8%, rgba(232, 189, 109, 0.12), transparent 30%),
+    linear-gradient(145deg, rgba(13, 18, 36, 0.97), rgba(8, 12, 27, 0.98));
+  border: 1px solid var(--line-strong);
+  border-radius: 24px;
+  box-shadow: 0 34px 96px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.admin-panel h2 {
+  margin: 0;
+  color: #f0ede3;
+  font-family: var(--display);
+  font-size: clamp(32px, 4vw, 46px);
+  font-weight: 500;
+}
+
+.admin-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #aeb5c4;
+  font-size: 12px;
+}
+
+.admin-summary span,
+.admin-summary button {
+  min-height: 34px;
+  padding: 0 13px;
+  color: #cfd3dd;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--line);
+  border-radius: 17px;
+}
+
+.admin-summary button {
+  cursor: pointer;
+}
+
+.admin-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.admin-table {
+  width: 100%;
+  min-width: 1080px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.admin-table th,
+.admin-table td {
+  padding: 14px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+  text-align: left;
+  vertical-align: top;
+}
+
+.admin-table th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  color: #e7c36e;
+  background: rgba(12, 17, 35, 0.97);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.admin-table td {
+  color: #d2d5dd;
+}
+
+.admin-table strong,
+.admin-table small {
+  display: block;
+}
+
+.admin-table strong {
+  color: #f1efe7;
+  font-size: 13px;
+}
+
+.admin-table small {
+  margin-top: 5px;
+  color: #8f98ac;
+  line-height: 1.45;
+}
+
+.admin-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #cbd1dc;
+}
+
+.admin-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--gold);
+}
+
+.admin-limit-input {
+  width: 92px;
+  min-height: 34px;
+  padding: 0 10px;
+  color: #f3f0e8;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  outline: none;
+}
+
+.admin-limit-input:focus {
+  border-color: rgba(240, 201, 120, 0.78);
+  box-shadow: 0 0 0 3px rgba(240, 201, 120, 0.12);
+}
+
+.admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-actions button {
+  min-height: 32px;
+  padding: 0 12px;
+  color: #151006;
+  background: var(--gold);
+  border: 0;
+  border-radius: 16px;
+  cursor: pointer;
+  font-weight: 900;
+}
+
+.admin-actions button.danger {
+  color: #ffd8d8;
+  background: rgba(180, 67, 67, 0.2);
+  border: 1px solid rgba(255, 126, 126, 0.34);
+}
+
+.admin-actions button:disabled,
+.admin-limit-input:disabled,
+.admin-check input:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+}
+
+.admin-empty {
+  padding: 36px;
+  color: #9da6b8;
+  border: 1px dashed var(--line);
+  border-radius: 18px;
+  text-align: center;
 }
 
 .share-state-stage {

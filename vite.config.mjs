@@ -375,7 +375,7 @@ function cleanSectionVerificationResult(rawResult, references, section) {
   };
 }
 
-async function callDeepSeekJson({ baseUrl, apiKey, model, system, prompt, temperature = 0.2 }) {
+async function callDeepSeekJson({ baseUrl, apiKey, model, system, prompt, temperature = 0.2, onUsage = null }) {
   const upstream = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: {
@@ -395,6 +395,7 @@ async function callDeepSeekJson({ baseUrl, apiKey, model, system, prompt, temper
   });
   const payload = await upstream.json();
   if (!upstream.ok) throw new Error(payload?.error?.message || "DeepSeek 请求失败");
+  if (payload?.usage && typeof onUsage === "function") onUsage(payload.usage);
   const content = payload?.choices?.[0]?.message?.content;
   if (!content) throw new Error("DeepSeek 未返回文本内容");
   return JSON.parse(cleanJsonText(content));
@@ -487,7 +488,7 @@ function expansionContextPrompt(expansionContext) {
 ${JSON.stringify(expansionContext)}`;
 }
 
-async function planAcademicSearch({ concept, baseUrl, apiKey, model, expansionContext = null }) {
+async function planAcademicSearch({ concept, baseUrl, apiKey, model, expansionContext = null, onUsage = null }) {
   try {
     const contextInstruction = expansionContext
       ? `\n当前是子节点展开检索。根概念为“${expansionContext.rootConcept.label}”，当前节点为“${expansionContext.currentNode.label}”，父链为“${expansionContext.path.map((node) => node.label).join(" → ")}”。primarySearchTerm 必须同时约束根概念与当前节点，避免只检索当前节点的泛化含义。`
@@ -498,6 +499,7 @@ async function planAcademicSearch({ concept, baseUrl, apiKey, model, expansionCo
       model,
       system: "你是学术检索策略助手，只负责概念消歧与生成跨数据库检索词。",
       temperature: 0,
+      onUsage,
       prompt: `为概念“${concept}”生成学术数据库检索计划。只输出 JSON：
 {
   "canonicalName": "中文规范名",
@@ -511,6 +513,28 @@ async function planAcademicSearch({ concept, baseUrl, apiKey, model, expansionCo
   } catch {
     return { canonicalName: concept, primarySearchTerm: concept, aliases: [], fieldHint: "", ambiguityNote: "" };
   }
+}
+
+function addUsageTotals(items = []) {
+  return items.reduce((total, item = {}) => {
+    const promptTokens = Number(item.promptTokens) || Number(item.prompt_tokens) || 0;
+    const completionTokens = Number(item.completionTokens) || Number(item.completion_tokens) || 0;
+    const totalTokens = Number(item.totalTokens) || Number(item.total_tokens) || promptTokens + completionTokens;
+    return {
+      promptTokens: total.promptTokens + promptTokens,
+      completionTokens: total.completionTokens + completionTokens,
+      totalTokens: total.totalTokens + totalTokens,
+    };
+  }, { promptTokens: 0, completionTokens: 0, totalTokens: 0 });
+}
+
+function trimSelectedForQuota(result, remainingChildNodes) {
+  if (remainingChildNodes === null || remainingChildNodes === undefined) return result;
+  const limit = Math.max(0, Math.floor(Number(remainingChildNodes) || 0));
+  return {
+    ...result,
+    selected: Array.isArray(result?.selected) ? result.selected.slice(0, limit) : [],
+  };
 }
 
 function deepseekProxy(env, { basePath = "/" } = {}) {
@@ -540,6 +564,7 @@ function deepseekProxy(env, { basePath = "/" } = {}) {
     }
 
     try {
+      const usageEvents = [];
       const {
         concept,
         lens = "balanced",
@@ -554,6 +579,11 @@ function deepseekProxy(env, { basePath = "/" } = {}) {
       }
       const conceptText = concept.trim();
       const model = availableModels.includes(requestedModel) ? requestedModel : defaultModel;
+      const aiUser = await accountApi.requireAiAccess(request, response, {
+        action: expansion ? "expansion" : "generation",
+        requestedChildNodes: expansion ? 12 : 16,
+      });
+      if (!aiUser) return;
       const expansionContext = expansion ? normalizeExpansionContext(rawExpansionContext) : null;
       const searchConcept = expansionContext ? contextualSearchConcept(conceptText, expansionContext) : conceptText;
       const contextPacket = expansionContextPrompt(expansionContext);
@@ -565,7 +595,7 @@ function deepseekProxy(env, { basePath = "/" } = {}) {
         : `规范检索词为“${conceptText}”`;
 
       const searchPlan = academicMode
-        ? await planAcademicSearch({ concept: searchConcept, baseUrl, apiKey, model, expansionContext })
+        ? await planAcademicSearch({ concept: searchConcept, baseUrl, apiKey, model, expansionContext, onUsage: (usage) => usageEvents.push(usage) })
         : null;
       const academicCorpus = academicMode
         ? await retrieveAcademicSources({
@@ -678,19 +708,28 @@ ${selectionRule} deferred 给 6个。theoryLineage 给 3到5段，nextReadingPat
         model,
         system: "你是一位资深教育研究者、理论综述作者、方法审稿人与知识图谱架构师。你的首要目标是帮助研究者追踪理论脉络、厘清概念边界、判断证据强弱，并形成可继续阅读和发展研究问题的路径。先尊重检索证据，再组织理论、构念、方法与情境；区分相关、预测、调节、中介和因果，证据不足时主动降低断言强度。",
         prompt,
+        onUsage: (usage) => usageEvents.push(usage),
       });
+      const quotaLimitedResult = trimSelectedForQuota(rawResult, aiUser.aiQuota?.remainingChildNodes);
       const result = academicCorpus.references.length
         ? bindRetrievedReferences(
-          rawResult,
+          quotaLimitedResult,
           await verifyRetrievedReferences(academicCorpus.references, crossrefMailto),
           { ...academicCorpus.retrievalAudit, searchPlan },
         )
-        : await verifyReferences(rawResult, crossrefMailto);
+        : await verifyReferences(quotaLimitedResult, crossrefMailto);
+      const childNodes = Array.isArray(result.selected) ? result.selected.length : 0;
+      const account = await accountApi.recordAiUsage(aiUser.id, {
+        action: expansion ? "expansion" : "generation",
+        childNodes,
+        usage: addUsageTotals(usageEvents),
+      });
       sendJson(response, 200, {
         model,
         academicMode: Boolean(academicCorpus.references.length),
         expansionContext,
         result,
+        account,
       });
     } catch (error) {
       sendJson(response, 500, { error: error.message || "概念生成失败" });
@@ -712,6 +751,7 @@ ${selectionRule} deferred 给 6个。theoryLineage 给 3到5段，nextReadingPat
     }
 
     try {
+      const usageEvents = [];
       const { section, node = {}, rootConcept = {}, model: requestedModel } = await readJsonBody(request);
       if (!SECTION_LABELS[section]) {
         sendJson(response, 400, { error: "只支持谱系、历史、争议三个章节的学术核实" });
@@ -723,6 +763,8 @@ ${selectionRule} deferred 给 6个。theoryLineage 给 3到5段，nextReadingPat
         return;
       }
       const model = availableModels.includes(requestedModel) ? requestedModel : defaultModel;
+      const aiUser = await accountApi.requireAiAccess(request, response, { action: "verification", requestedChildNodes: 0 });
+      if (!aiUser) return;
       const rootLabel = safePromptText(rootConcept.label, 120) || nodeLabel;
       const sectionItems = sectionItemsForPrompt(section, node).slice(0, 10);
       const sectionLabel = SECTION_LABELS[section];
@@ -732,6 +774,7 @@ ${selectionRule} deferred 给 6个。theoryLineage 给 3到5段，nextReadingPat
         model,
         system: "你是学术数据库检索策略助手，只负责把待核实章节改写成高质量检索式。",
         temperature: 0,
+        onUsage: (usage) => usageEvents.push(usage),
         prompt: `请为知识图谱中的一个章节生成学术检索计划。只输出 JSON：
 {
   "canonicalName": "节点规范名",
@@ -763,6 +806,7 @@ ${selectionRule} deferred 给 6个。theoryLineage 给 3到5段，nextReadingPat
           model,
           system: "你是严谨的学术证据核实助手。你只能根据给定文献包给章节条目补充 sourceIds，不能编造来源。",
           temperature: 0,
+          onUsage: (usage) => usageEvents.push(usage),
           prompt: `请判断哪些检索到的文献可以支持当前知识图谱章节中的具体条目。只输出 JSON：
 {
   "items": [{"index": 0, "sourceIds": ["lit-1"], "evidenceNote": "这些来源支持或限制该条目的原因"}],
@@ -781,6 +825,11 @@ ${selectionRule} deferred 给 6个。theoryLineage 给 3到5段，nextReadingPat
         })
         : { items: [], verificationQueries: [searchPlan?.primarySearchTerm].filter(Boolean) };
       const sectionPatch = cleanSectionVerificationResult(rawResult, references, section);
+      const account = await accountApi.recordAiUsage(aiUser.id, {
+        action: "verification",
+        childNodes: 0,
+        usage: addUsageTotals(usageEvents),
+      });
       sendJson(response, 200, {
         section,
         model,
@@ -788,6 +837,7 @@ ${selectionRule} deferred 给 6个。theoryLineage 给 3到5段，nextReadingPat
         references,
         retrievalAudit: { ...academicCorpus.retrievalAudit, searchPlan },
         sectionPatch,
+        account,
       });
     } catch (error) {
       sendJson(response, 500, { error: error.message || "学术核实失败" });

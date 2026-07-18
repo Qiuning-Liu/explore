@@ -1276,12 +1276,10 @@ function AuthDialog({ mode, onMode, onSubmit, onClose, loading }) {
       <section className="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title" onMouseDown={(event) => event.stopPropagation()}>
         <div className="modal-heading">
           <div>
-            <span className="eyebrow">账号数据隔离</span>
             <h2 id="auth-title">{isRegister ? "创建账号" : "登录账号"}</h2>
           </div>
           <button type="button" className="text-button" onClick={onClose}>关闭</button>
         </div>
-        <p>登录后，“我的图谱”会保存到服务端，并且只会按你的账号读取。</p>
         <form onSubmit={(event) => {
           event.preventDefault();
           onSubmit(form);
@@ -1305,6 +1303,186 @@ function AuthDialog({ mode, onMode, onSubmit, onClose, loading }) {
         <button type="button" className="auth-switch" onClick={() => onMode(isRegister ? "login" : "register")}>
           {isRegister ? "已有账号？去登录" : "没有账号？创建一个"}
         </button>
+      </section>
+    </div>
+  );
+}
+
+function formatAdminDate(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString("zh-CN", { hour12: false });
+}
+
+function quotaDraftFromUser(user = {}) {
+  const quotas = user.quotas || {};
+  return {
+    aiDisabled: Boolean(quotas.aiDisabled),
+    maxAtlases: quotas.maxAtlases === null || quotas.maxAtlases === undefined ? "" : String(quotas.maxAtlases),
+    maxExpandedChildren: quotas.maxExpandedChildren === null || quotas.maxExpandedChildren === undefined ? "" : String(quotas.maxExpandedChildren),
+  };
+}
+
+function AdminPanel({ currentUser, onCurrentUser, onToast, onClose }) {
+  const [users, setUsers] = useState([]);
+  const [drafts, setDrafts] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [savingId, setSavingId] = useState("");
+
+  const loadUsers = async () => {
+    setLoading(true);
+    try {
+      const payload = await apiJson("/api/admin/users", { method: "GET" });
+      const loadedUsers = payload.users || [];
+      setUsers(loadedUsers);
+      setDrafts(Object.fromEntries(loadedUsers.map((user) => [user.id, quotaDraftFromUser(user)])));
+    } catch (error) {
+      onToast(error.message || "管理员数据加载失败");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadUsers();
+  }, []);
+
+  const updateDraft = (userId, key, value) => {
+    setDrafts((current) => ({
+      ...current,
+      [userId]: {
+        ...quotaDraftFromUser(users.find((user) => user.id === userId)),
+        ...(current[userId] || {}),
+        [key]: value,
+      },
+    }));
+  };
+
+  const saveUser = async (userId) => {
+    const draft = drafts[userId] || {};
+    const numberOrNull = (value) => value === "" || value === null || value === undefined ? null : Math.max(0, Math.floor(Number(value) || 0));
+    setSavingId(userId);
+    try {
+      const payload = await apiJson(`/api/admin/users/${encodeURIComponent(userId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          quotas: {
+            aiDisabled: Boolean(draft.aiDisabled),
+            maxAtlases: numberOrNull(draft.maxAtlases),
+            maxExpandedChildren: numberOrNull(draft.maxExpandedChildren),
+          },
+        }),
+      });
+      setUsers((current) => current.map((user) => user.id === userId ? payload.user : user));
+      setDrafts((current) => ({ ...current, [userId]: quotaDraftFromUser(payload.user) }));
+      if (payload.user?.id === currentUser?.id) onCurrentUser(payload.user);
+      onToast("账号权限已更新");
+    } catch (error) {
+      onToast(error.message || "权限更新失败");
+    } finally {
+      setSavingId("");
+    }
+  };
+
+  const deleteUser = async (user) => {
+    if (!window.confirm(`删除账号 ${user.email}？该账号的会话、图谱和分享快照都会被删除。`)) return;
+    setSavingId(user.id);
+    try {
+      await apiJson(`/api/admin/users/${encodeURIComponent(user.id)}`, { method: "DELETE" });
+      setUsers((current) => current.filter((item) => item.id !== user.id));
+      setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== user.id)));
+      onToast("账号已删除");
+    } catch (error) {
+      onToast(error.message || "账号删除失败");
+    } finally {
+      setSavingId("");
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
+      <section className="admin-panel" role="dialog" aria-modal="true" aria-labelledby="admin-title" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="modal-heading">
+          <div>
+            <span className="eyebrow">管理员</span>
+            <h2 id="admin-title">账号与额度</h2>
+          </div>
+          <button type="button" className="text-button" onClick={onClose}>关闭</button>
+        </div>
+
+        <div className="admin-summary">
+          <span>{users.length} 个账号</span>
+          <span>{users.reduce((sum, user) => sum + (Number(user.usage?.totalTokens) || 0), 0).toLocaleString()} tokens</span>
+          <button type="button" onClick={loadUsers} disabled={loading}>刷新</button>
+        </div>
+
+        {loading ? (
+          <div className="admin-empty">正在读取账号列表…</div>
+        ) : users.length ? (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>账号</th>
+                  <th>注册时间</th>
+                  <th>Token 使用量</th>
+                  <th>图谱</th>
+                  <th>AI</th>
+                  <th>生成图谱上限</th>
+                  <th>AI 子节点上限</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((user) => {
+                  const draft = drafts[user.id] || quotaDraftFromUser(user);
+                  const usage = user.usage || {};
+                  const isSelf = user.id === currentUser?.id;
+                  return (
+                    <tr key={user.id}>
+                      <td>
+                        <strong>{user.email}</strong>
+                        <small>{user.isAdmin ? "管理员" : user.name || "用户"} · 活跃会话 {user.activeSessionCount || 0}</small>
+                      </td>
+                      <td>{formatAdminDate(user.createdAt)}</td>
+                      <td>
+                        <strong>{(Number(usage.totalTokens) || 0).toLocaleString()}</strong>
+                        <small>{Number(usage.aiRequests) || 0} 次 · 输入 {(Number(usage.promptTokens) || 0).toLocaleString()} / 输出 {(Number(usage.completionTokens) || 0).toLocaleString()}</small>
+                      </td>
+                      <td>
+                        <strong>{user.savedAtlasCount || 0}</strong>
+                        <small>分享 {user.shareCount || 0} · 已生成 {Number(usage.conceptsGenerated) || 0}</small>
+                      </td>
+                      <td>
+                        <label className="admin-check">
+                          <input type="checkbox" checked={draft.aiDisabled} disabled={user.isAdmin} onChange={(event) => updateDraft(user.id, "aiDisabled", event.target.checked)} />
+                          <span>{draft.aiDisabled ? "已禁用" : user.isAdmin ? "管理员不限" : "可用"}</span>
+                        </label>
+                      </td>
+                      <td>
+                        <input className="admin-limit-input" type="number" min="0" placeholder="无限" value={draft.maxAtlases} disabled={user.isAdmin} onChange={(event) => updateDraft(user.id, "maxAtlases", event.target.value)} />
+                        <small>已用 {Number(usage.conceptsGenerated) || 0}</small>
+                      </td>
+                      <td>
+                        <input className="admin-limit-input" type="number" min="0" placeholder="无限" value={draft.maxExpandedChildren} disabled={user.isAdmin} onChange={(event) => updateDraft(user.id, "maxExpandedChildren", event.target.value)} />
+                        <small>已用 {Number(usage.expandedChildNodes) || 0}</small>
+                      </td>
+                      <td>
+                        <div className="admin-actions">
+                          <button type="button" onClick={() => saveUser(user.id)} disabled={savingId === user.id || user.isAdmin}>{savingId === user.id ? "保存中" : "保存"}</button>
+                          <button type="button" className="danger" onClick={() => deleteUser(user)} disabled={savingId === user.id || isSelf}>删除</button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="admin-empty">还没有注册账号。</div>
+        )}
       </section>
     </div>
   );
@@ -1354,6 +1532,7 @@ export function App() {
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
   const [authOpen, setAuthOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [authMode, setAuthMode] = useState("login");
   const [authLoading, setAuthLoading] = useState(false);
@@ -1390,6 +1569,35 @@ export function App() {
   const savedAtlases = useMemo(() => atlases.filter((atlas) => atlas.saved), [atlases]);
   const unsavedDraft = useMemo(() => atlases.find((atlas) => !atlas.saved) || null, [atlases]);
   const readOnlyShare = Boolean(shareId);
+
+  const promptLoginForAi = () => {
+    setAuthMode("login");
+    setAuthOpen(true);
+    setToast("请先登录后再使用 AI 生成功能");
+  };
+
+  const currentUserCanUseAi = (action = "generation") => {
+    if (!currentUser) {
+      promptLoginForAi();
+      return false;
+    }
+    if (currentUser.isAdmin) return true;
+    const quotas = currentUser.quotas || {};
+    const usage = currentUser.usage || {};
+    if (quotas.aiDisabled) {
+      setToast("这个账号的 AI 功能已被管理员禁用");
+      return false;
+    }
+    if (action === "generation" && quotas.maxAtlases !== null && quotas.maxAtlases !== undefined && Number(usage.conceptsGenerated || 0) >= Number(quotas.maxAtlases)) {
+      setToast("图谱生成额度已用完");
+      return false;
+    }
+    if (action !== "verification" && quotas.maxExpandedChildren !== null && quotas.maxExpandedChildren !== undefined && Number(usage.expandedChildNodes || 0) >= Number(quotas.maxExpandedChildren)) {
+      setToast("AI 子节点额度已用完");
+      return false;
+    }
+    return true;
+  };
 
   const loadAccountAtlases = async (localCarry = []) => {
     const payload = await apiJson("/api/atlases");
@@ -1665,6 +1873,7 @@ export function App() {
     setCurrentUser(null);
     setAtlases([]);
     setLibraryOpen(false);
+    setAdminOpen(false);
     collapseAtlas();
     setToast("已退出，账号图谱已从当前页面清空");
   };
@@ -1672,16 +1881,19 @@ export function App() {
   const runConceptRequest = async (concept, model, _useAcademicMode = false, expansion = false, expansionContext = null) => {
     const response = await fetch(apiUrl("/api/concepts"), {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ concept, lens: "balanced", model, academicMode: false, expansion, expansionContext }),
     });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.setup || payload.error || "DeepSeek 请求失败");
+    if (payload.account) setCurrentUser(payload.account);
     return payload;
   };
 
   const generateAtlas = async (concept) => {
     if (readOnlyShare) return;
+    if (!currentUserCanUseAi("generation")) return;
     setModelLoading(true);
     try {
       const payload = await runConceptRequest(concept, selectedModel, false, false);
@@ -1727,6 +1939,7 @@ export function App() {
       setToast("公开分享为只读快照，不能继续发散");
       return;
     }
+    if (!currentUserCanUseAi("expansion")) return;
     if (!activeAtlas || expandingNodeId) return;
     const node = activeAtlas.nodes[id];
     if (!node) return;
@@ -1751,6 +1964,7 @@ export function App() {
       setToast("公开分享为只读快照，不能发起学术核实");
       return;
     }
+    if (!currentUserCanUseAi("verification")) return;
     if (!activeAtlas || verifyingSection) return;
     const node = activeAtlas.nodes[nodeId];
     if (!node || !["theory", "history", "debate"].includes(section)) return;
@@ -1759,6 +1973,7 @@ export function App() {
       const rootNode = activeAtlas.nodes[activeAtlas.rootId];
       const response = await fetch(apiUrl("/api/verify-section"), {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           section,
@@ -1776,6 +1991,7 @@ export function App() {
       });
       const rawPayload = await response.json();
       if (!response.ok) throw new Error(rawPayload.setup || rawPayload.error || "学术核实失败");
+      if (rawPayload.account) setCurrentUser(rawPayload.account);
       const payload = namespaceSectionVerification(rawPayload, nodeId, section);
       updateAtlas(activeAtlas.id, (atlas) => mergeSectionVerification(atlas, nodeId, section, payload));
       setToast(`${VERIFY_SECTION_LABELS[section]}已补充 ${payload.references.length} 篇学术来源`);
@@ -2226,6 +2442,7 @@ export function App() {
               ) : (
                 <button type="button" className="account-button" onClick={() => { setAuthMode("login"); setAuthOpen(true); }}>登录/注册</button>
               )}
+              {currentUser?.isAdmin && <button type="button" className="admin-entry-button" onClick={() => setAdminOpen(true)}>管理</button>}
               <button type="button" className="library-button" onClick={openLibrary}>我的图谱 <span>{currentUser ? savedAtlases.length : 0}</span></button>
             </>
           )}
@@ -2352,6 +2569,7 @@ export function App() {
       )}
 
       {!readOnlyShare && libraryOpen && <AtlasLibrary atlases={savedAtlases} activeId={activeAtlasId} onOpen={openAtlas} onDelete={deleteAtlas} onClose={() => setLibraryOpen(false)} />}
+      {!readOnlyShare && adminOpen && currentUser?.isAdmin && <AdminPanel currentUser={currentUser} onCurrentUser={setCurrentUser} onToast={setToast} onClose={() => setAdminOpen(false)} />}
       {!readOnlyShare && authOpen && <AuthDialog mode={authMode} onMode={setAuthMode} onSubmit={submitAuth} onClose={() => setAuthOpen(false)} loading={authLoading} />}
       {!readOnlyShare && aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
       {!readOnlyShare && pendingSearch && unsavedDraft && <UnsavedDraftDialog atlas={unsavedDraft} onSave={() => { const concept = pendingSearch; saveAtlas(unsavedDraft.id, false); setPendingSearch(null); generateAtlas(concept); }} onDiscard={() => { const concept = pendingSearch; setAtlases((current) => current.filter((atlas) => atlas.id !== unsavedDraft.id)); if (activeAtlasId === unsavedDraft.id) collapseAtlas(); setPendingSearch(null); generateAtlas(concept); }} onCancel={() => setPendingSearch(null)} />}
