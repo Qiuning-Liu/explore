@@ -1310,6 +1310,40 @@ function AuthDialog({ mode, onMode, onSubmit, onClose, loading }) {
   );
 }
 
+function AboutDialog({ onClose }) {
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
+      <section className="about-dialog" role="dialog" aria-modal="true" aria-labelledby="about-title" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="modal-heading">
+          <div>
+            <span className="eyebrow">关于知识星图</span>
+            <h2 id="about-title">把概念变成可以探索的星图</h2>
+          </div>
+          <button type="button" className="text-button" onClick={onClose}>关闭</button>
+        </div>
+
+        <div className="about-copy">
+          <p>这个页面由楸宁制作。它试着把“查一个概念”变成一张可以展开、阅读、保存和分享的知识地图。</p>
+          <p>目前核心提示词主要覆盖教育学与教育研究场景，会更关注理论谱系、概念边界、证据与方法、教育情境和实践应用。其他领域也能用，但结果会带有教育研究者的思考方式。</p>
+        </div>
+
+        <div className="about-card-grid">
+          <article>
+            <span>功能建议</span>
+            <p>如果你想要某个功能、某类图谱视角，或希望它更贴合你的学科，可以直接提给我。</p>
+          </article>
+          <article>
+            <span>模型建议</span>
+            <p>日常探索尽量用 Flash。除非概念特别复杂、跨学科层次很多，才用 Pro；Pro 又慢又贵😂。</p>
+          </article>
+        </div>
+
+        <footer className="about-footer">地瓜楸宁 copyright 2026</footer>
+      </section>
+    </div>
+  );
+}
+
 export function App() {
   const [shareId, setShareId] = useState(() => shareIdFromLocation());
   const [shareLoading, setShareLoading] = useState(Boolean(shareIdFromLocation()));
@@ -1320,6 +1354,7 @@ export function App() {
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
   const [authOpen, setAuthOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [authMode, setAuthMode] = useState("login");
   const [authLoading, setAuthLoading] = useState(false);
   const [activeAtlasId, setActiveAtlasId] = useState(null);
@@ -2232,7 +2267,7 @@ export function App() {
               </div>
             )}
           </section>
-          <footer className="home-signature" aria-label="powered by 楸宁"><span>powered by</span><strong>楸宁</strong></footer>
+          <button type="button" className="home-about-button" onClick={() => setAboutOpen(true)} aria-label="打开关于页面"><span>✧</span><strong>关于</strong></button>
         </main>
         )
       ) : (
@@ -2318,6 +2353,7 @@ export function App() {
 
       {!readOnlyShare && libraryOpen && <AtlasLibrary atlases={savedAtlases} activeId={activeAtlasId} onOpen={openAtlas} onDelete={deleteAtlas} onClose={() => setLibraryOpen(false)} />}
       {!readOnlyShare && authOpen && <AuthDialog mode={authMode} onMode={setAuthMode} onSubmit={submitAuth} onClose={() => setAuthOpen(false)} loading={authLoading} />}
+      {!readOnlyShare && aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
       {!readOnlyShare && pendingSearch && unsavedDraft && <UnsavedDraftDialog atlas={unsavedDraft} onSave={() => { const concept = pendingSearch; saveAtlas(unsavedDraft.id, false); setPendingSearch(null); generateAtlas(concept); }} onDiscard={() => { const concept = pendingSearch; setAtlases((current) => current.filter((atlas) => atlas.id !== unsavedDraft.id)); if (activeAtlasId === unsavedDraft.id) collapseAtlas(); setPendingSearch(null); generateAtlas(concept); }} onCancel={() => setPendingSearch(null)} />}
       <div className={`toast ${toast ? "is-visible" : ""}`} role="status" aria-live="polite">{toast}</div>
     </div>
