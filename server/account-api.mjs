@@ -111,6 +111,7 @@ function emptyDb() {
     users: [],
     sessions: [],
     atlases: [],
+    shares: [],
   };
 }
 
@@ -120,6 +121,33 @@ function publicAtlas(atlas) {
   clone.serverId = atlas.id;
   clone.updatedAt = atlas.updatedAt || clone.updatedAt;
   return clone;
+}
+
+function publicShare(share) {
+  const atlas = { ...share.data };
+  delete atlas.ownerId;
+  delete atlas.serverId;
+  atlas.notes = {};
+  atlas.saved = false;
+  atlas.readonly = true;
+  atlas.shareId = share.id;
+  atlas.syncStatus = "public-share";
+  atlas.updatedAt = share.updatedAt || atlas.updatedAt;
+  return {
+    id: share.id,
+    atlasId: share.atlasId,
+    title: share.title,
+    createdAt: share.createdAt,
+    updatedAt: share.updatedAt,
+    atlas,
+  };
+}
+
+function shareUrlForRequest(request, basePath, shareId) {
+  const host = request.headers["x-forwarded-host"] || request.headers.host || "localhost";
+  const proto = request.headers["x-forwarded-proto"] || "http";
+  const prefix = basePath === "/" ? "" : basePath.replace(/\/$/, "");
+  return `${proto}://${host}${prefix}/share/${encodeURIComponent(shareId)}`;
 }
 
 function sanitizeAtlasForStorage(rawAtlas, ownerId) {
@@ -133,6 +161,21 @@ function sanitizeAtlasForStorage(rawAtlas, ownerId) {
     syncStatus: "account-saved",
     updatedAt: now,
   };
+}
+
+function sanitizeAtlasForShare(rawAtlas) {
+  if (!rawAtlas || typeof rawAtlas !== "object") throw new Error("图谱格式不正确");
+  if (!rawAtlas.id || typeof rawAtlas.id !== "string") throw new Error("图谱缺少 id");
+  if (!rawAtlas.rootId || !rawAtlas.nodes || typeof rawAtlas.nodes !== "object") throw new Error("图谱缺少必要结构");
+  const clone = JSON.parse(JSON.stringify(rawAtlas));
+  delete clone.ownerId;
+  delete clone.serverId;
+  clone.notes = {};
+  clone.saved = false;
+  clone.readonly = true;
+  clone.syncStatus = "public-share";
+  clone.updatedAt = new Date().toISOString();
+  return clone;
 }
 
 export function createAccountApi(env = {}, options = {}) {
@@ -329,6 +372,46 @@ export function createAccountApi(env = {}, options = {}) {
     sendJson(response, 200, { ok: true });
   }
 
+  async function createShare(request, response) {
+    const user = await requireUser(request, response);
+    if (!user) return;
+    const body = await readJsonBody(request);
+    const rawAtlas = body.atlas || body;
+    try {
+      const result = await updateDb(async (db) => {
+        db.shares ||= [];
+        const now = new Date().toISOString();
+        const snapshot = sanitizeAtlasForShare(rawAtlas);
+        const index = db.shares.findIndex((share) => share.ownerId === user.id && share.atlasId === snapshot.id);
+        const record = {
+          id: index >= 0 ? db.shares[index].id : randomId("share"),
+          ownerId: user.id,
+          atlasId: snapshot.id,
+          title: snapshot.title || snapshot.query || "未命名图谱",
+          createdAt: index >= 0 ? db.shares[index].createdAt : now,
+          updatedAt: now,
+          data: snapshot,
+        };
+        if (index >= 0) db.shares[index] = record;
+        else db.shares.push(record);
+        return publicShare(record);
+      });
+      sendJson(response, 200, { share: { ...result, url: shareUrlForRequest(request, basePath, result.id) } });
+    } catch (error) {
+      sendJson(response, 400, { error: error.message || "分享创建失败" });
+    }
+  }
+
+  async function getShare(request, response, shareId) {
+    const db = await loadDb();
+    const share = (db.shares || []).find((item) => item.id === shareId);
+    if (!share) {
+      sendJson(response, 404, { error: "分享链接不存在或已失效" });
+      return;
+    }
+    sendJson(response, 200, { share: { ...publicShare(share), url: shareUrlForRequest(request, basePath, share.id) } });
+  }
+
   return async function accountApiMiddleware(request, response, next) {
     const url = new URL(request.url || "/", "http://localhost");
     const pathname = pathnameWithoutBase(decodeURIComponent(url.pathname), basePath);
@@ -338,6 +421,9 @@ export function createAccountApi(env = {}, options = {}) {
       if (request.method === "POST" && pathname === "/api/auth/logout") return await handleLogout(request, response);
       if (request.method === "GET" && pathname === "/api/auth/me") return sendJson(response, 200, { user: await currentUser(request) });
       if (request.method === "GET" && pathname === "/api/atlases") return await listAtlases(request, response);
+      if (request.method === "POST" && pathname === "/api/shares") return await createShare(request, response);
+      const shareMatch = pathname.match(/^\/api\/shares\/([^/]+)$/);
+      if (shareMatch && request.method === "GET") return await getShare(request, response, shareMatch[1]);
       const atlasMatch = pathname.match(/^\/api\/atlases\/([^/]+)$/);
       if (atlasMatch && request.method === "PUT") return await upsertAtlas(request, response, atlasMatch[1]);
       if (atlasMatch && request.method === "DELETE") return await deleteAtlas(request, response, atlasMatch[1]);

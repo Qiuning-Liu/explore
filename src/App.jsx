@@ -127,6 +127,24 @@ function apiUrl(path) {
   return `${normalizedBase}${normalizedPath}`;
 }
 
+function appBasePath() {
+  const base = import.meta.env.BASE_URL || "/";
+  return base.endsWith("/") ? base : `${base}/`;
+}
+
+function shareIdFromLocation() {
+  const base = appBasePath();
+  const prefix = base === "/" ? "" : base.replace(/\/$/, "");
+  const pathname = window.location.pathname;
+  const localPath = prefix && pathname.startsWith(prefix) ? pathname.slice(prefix.length) || "/" : pathname;
+  const match = localPath.match(/^\/share\/([^/?#]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+function appHomeUrl() {
+  return appBasePath();
+}
+
 function makeId(prefix = "item") {
   const random = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   return `${prefix}-${random}`;
@@ -667,6 +685,7 @@ function GraphNode({
   dragging,
   loading,
   personalStrength,
+  readOnly = false,
   onActivate,
   onExpand,
   onDragStart,
@@ -693,15 +712,15 @@ function GraphNode({
 
   return (
     <g
-      className={`graph-node ${expanded ? "is-expanded" : "is-ghost"} ${selected ? "is-selected" : ""} ${dimmed ? "is-dimmed" : ""} ${dragging ? "is-dragging" : ""} ${loading ? "is-loading" : ""}`}
+      className={`graph-node ${expanded ? "is-expanded" : "is-ghost"} ${selected ? "is-selected" : ""} ${dimmed ? "is-dimmed" : ""} ${dragging ? "is-dragging" : ""} ${loading ? "is-loading" : ""} ${readOnly ? "is-readonly" : ""}`}
       transform={`translate(${position[0]}, ${position[1]})`}
       role="button"
       tabIndex="0"
-      aria-label={`${node.label}，${loading ? "正在延伸" : expanded ? "已展开" : "单击查看，双击发散"}，可拖拽移动`}
-      onPointerDown={(event) => onDragStart(event, node.id, position)}
-      onPointerMove={(event) => onDragMove(event, node.id)}
-      onPointerUp={(event) => onDragEnd(event, node.id)}
-      onPointerCancel={(event) => onDragEnd(event, node.id)}
+      aria-label={`${node.label}，${readOnly ? "公开分享，只能查看" : loading ? "正在延伸" : expanded ? "已展开" : "单击查看，双击发散"}${readOnly ? "" : "，可拖拽移动"}`}
+      onPointerDown={(event) => !readOnly && onDragStart(event, node.id, position)}
+      onPointerMove={(event) => !readOnly && onDragMove(event, node.id)}
+      onPointerUp={(event) => !readOnly && onDragEnd(event, node.id)}
+      onPointerCancel={(event) => !readOnly && onDragEnd(event, node.id)}
       onClick={(event) => {
         event.stopPropagation();
         onActivate(node.id);
@@ -709,11 +728,11 @@ function GraphNode({
       onDoubleClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        onExpand(node.id);
+        if (!readOnly) onExpand(node.id);
       }}
       onKeyDown={activateFromKeyboard}
     >
-      <title>{loading ? `正在延伸${node.label}` : `单击查看${node.label}，双击发散；可拖拽移动`}</title>
+      <title>{readOnly ? `单击查看${node.label}；公开分享为只读快照` : loading ? `正在延伸${node.label}` : `单击查看${node.label}，双击发散；可拖拽移动`}</title>
       <circle className="node-hit-area" r={Math.max(30, radius + 8)} />
       <circle className="node-orbit" r={radius + 7} stroke={selected ? "#f0c978" : visual.color} />
       <circle className="node-core" r={radius} fill={expanded ? visual.color : "#222a40"} stroke={expanded ? "#dce5e3" : branches[node.branch]?.color || visual.color} />
@@ -827,7 +846,7 @@ const VERIFY_SECTION_LABELS = {
   debate: "争议",
 };
 
-function SectionHeading({ section, title, verification, verifying, onVerify }) {
+function SectionHeading({ section, title, verification, verifying, onVerify, readOnly = false }) {
   const audit = verification?.retrievalAudit;
   return (
     <div className="section-heading-row">
@@ -835,14 +854,16 @@ function SectionHeading({ section, title, verification, verifying, onVerify }) {
         <h2>{title}</h2>
         {audit && <p className="section-verification-note">已用学术检索补充证据：{audit.selectedCount || verification.referenceIds?.length || 0} 篇入选 · {audit.query}</p>}
       </div>
-      <button
-        type="button"
-        className="academic-verify-action"
-        onClick={() => onVerify(section)}
-        disabled={Boolean(verifying)}
-      >
-        {verifying ? "核实中…" : "学术核实"}
-      </button>
+      {!readOnly && (
+        <button
+          type="button"
+          className="academic-verify-action"
+          onClick={() => onVerify(section)}
+          disabled={Boolean(verifying)}
+        >
+          {verifying ? "核实中…" : "学术核实"}
+        </button>
+      )}
     </div>
   );
 }
@@ -928,7 +949,7 @@ function mergeSectionVerification(atlas, nodeId, section, payload) {
   };
 }
 
-function DetailPanel({ atlas, node, incomingEdge, activeTab, onTab, saved, onSave, canDelete, onDeleteNode, note, onNote, onClose, onJump, expanding, onExpand, onAddChild, onLinkNodes, verifyingSection, onVerifySection }) {
+function DetailPanel({ atlas, node, incomingEdge, activeTab, onTab, saved, onSave, canDelete, onDeleteNode, note, onNote, onClose, onJump, expanding, onExpand, onAddChild, onLinkNodes, verifyingSection, onVerifySection, readOnly = false }) {
   const visual = nodeVisual(node);
   const path = pathTo(atlas, node.id);
   const selection = atlas.selectionByNode?.[node.id] || atlas.selectionByNode?.[atlas.rootId] || {};
@@ -977,8 +998,14 @@ function DetailPanel({ atlas, node, incomingEdge, activeTab, onTab, saved, onSav
         <div className="panel-heading">
           <span className="domain-pill" style={{ color: visual.color, borderColor: visual.color }}>{visual.label}</span>
           <div className="panel-heading-actions">
-            <button type="button" className={`save-button ${saved ? "is-saved" : ""}`} onClick={onSave}>{saved ? "已收藏" : "收藏节点"}</button>
-            {canDelete && <button type="button" className="delete-node-button" onClick={() => onDeleteNode(node.id)}>删除节点</button>}
+            {readOnly ? (
+              <span className="readonly-pill">公开只读</span>
+            ) : (
+              <>
+                <button type="button" className={`save-button ${saved ? "is-saved" : ""}`} onClick={onSave}>{saved ? "已收藏" : "收藏节点"}</button>
+                {canDelete && <button type="button" className="delete-node-button" onClick={() => onDeleteNode(node.id)}>删除节点</button>}
+              </>
+            )}
           </div>
         </div>
         <h1>{node.label}</h1>
@@ -997,13 +1024,13 @@ function DetailPanel({ atlas, node, incomingEdge, activeTab, onTab, saved, onSav
           </div>
         )}
 
-        {!atlas.expandedIds.includes(node.id) && (
+        {!readOnly && !atlas.expandedIds.includes(node.id) && (
           <button className="extend-node-button" type="button" onClick={() => onExpand(node.id)} disabled={expanding}>
             {expanding ? `正在用 ${MODEL_OPTIONS[atlas.model]?.short || "DeepSeek"} 延伸…` : "从这个概念继续发散"}
           </button>
         )}
 
-        <div className={`custom-child-box ${childFormOpen ? "is-open" : ""}`}>
+        {!readOnly && <div className={`custom-child-box ${childFormOpen ? "is-open" : ""}`}>
           <button type="button" className="custom-child-toggle" onClick={() => setChildFormOpen((current) => !current)}>{childFormOpen ? "收起节点操作" : "自己添加子节点 / 关联节点"}</button>
           {childFormOpen && (
             <div className="custom-child-content">
@@ -1037,7 +1064,7 @@ function DetailPanel({ atlas, node, incomingEdge, activeTab, onTab, saved, onSav
               </form>
             </div>
           )}
-        </div>
+        </div>}
 
         <nav className="panel-tabs" aria-label="详情章节">
           {PANEL_TABS.map(([id, label]) => (
@@ -1056,16 +1083,16 @@ function DetailPanel({ atlas, node, incomingEdge, activeTab, onTab, saved, onSav
             {node.keyPoints?.length ? (
               <ul className="key-points">{node.keyPoints.map((point, index) => <li key={`${claimText(point)}-${index}`}>{claimText(point)} <InlineCitations sourceIds={claimSourceIds(point)} references={atlas.references} provenance={node.provenance} /></li>)}</ul>
             ) : <p className="empty-section">继续延伸后，这里会形成更完整的要点。</p>}
-            <div className="note-box">
+            {!readOnly && <div className="note-box">
               <label htmlFor={`note-${node.id}`}>我的理解</label>
               <textarea id={`note-${node.id}`} value={note} onChange={(event) => onNote(event.target.value)} placeholder="用自己的话写下一句，才算真正进入你的知识疆域。" />
-            </div>
+            </div>}
           </section>
         )}
 
         {activeTab === "theory" && (
           <section className="panel-section">
-            <SectionHeading section="theory" title="理论谱系" verification={selection?.sectionVerification?.theory} verifying={verifyingSection === "theory"} onVerify={onVerifySection} />
+            <SectionHeading section="theory" title="理论谱系" verification={selection?.sectionVerification?.theory} verifying={verifyingSection === "theory"} onVerify={onVerifySection} readOnly={readOnly} />
             {node.theoryLineage?.length ? (
               <div className="theory-lineage">{node.theoryLineage.map((item, index) => (
                 <article key={`${item.stage}-${index}`}>
@@ -1082,7 +1109,7 @@ function DetailPanel({ atlas, node, incomingEdge, activeTab, onTab, saved, onSav
 
         {activeTab === "history" && (
           <section className="panel-section">
-            <SectionHeading section="history" title="历史脉络" verification={selection?.sectionVerification?.history} verifying={verifyingSection === "history"} onVerify={onVerifySection} />
+            <SectionHeading section="history" title="历史脉络" verification={selection?.sectionVerification?.history} verifying={verifyingSection === "history"} onVerify={onVerifySection} readOnly={readOnly} />
             {node.timeline?.length ? (
               <ol className="timeline">{node.timeline.map((item, index) => <li key={`${item.time}-${index}`}><time>{item.time}</time><p>{item.event} <InlineCitations sourceIds={item.sourceIds} references={atlas.references} provenance={node.provenance} /></p></li>)}</ol>
             ) : <p className="empty-section">这个节点还没有展开历史层。</p>}
@@ -1091,7 +1118,7 @@ function DetailPanel({ atlas, node, incomingEdge, activeTab, onTab, saved, onSav
 
         {activeTab === "debate" && (
           <section className="panel-section">
-            <SectionHeading section="debate" title="争议与使用边界" verification={selection?.sectionVerification?.debate} verifying={verifyingSection === "debate"} onVerify={onVerifySection} />
+            <SectionHeading section="debate" title="争议与使用边界" verification={selection?.sectionVerification?.debate} verifying={verifyingSection === "debate"} onVerify={onVerifySection} readOnly={readOnly} />
             {node.debate?.length ? (
               <div className="debate-list">{node.debate.map((item, index) => <article key={`${item.title}-${index}`}><h3>{item.title}</h3><p>{item.body} <InlineCitations sourceIds={item.sourceIds} references={atlas.references} provenance={node.provenance} /></p></article>)}</div>
             ) : <p className="empty-section">继续延伸后，这里会补充争议与边界。</p>}
@@ -1284,6 +1311,11 @@ function AuthDialog({ mode, onMode, onSubmit, onClose, loading }) {
 }
 
 export function App() {
+  const [shareId, setShareId] = useState(() => shareIdFromLocation());
+  const [shareLoading, setShareLoading] = useState(Boolean(shareIdFromLocation()));
+  const [shareError, setShareError] = useState("");
+  const [shareUrl, setShareUrl] = useState("");
+  const [shareSaving, setShareSaving] = useState(false);
   const [atlases, setAtlases] = useState([]);
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
@@ -1322,6 +1354,7 @@ export function App() {
   const activeAtlas = useMemo(() => atlases.find((atlas) => atlas.id === activeAtlasId) || null, [atlases, activeAtlasId]);
   const savedAtlases = useMemo(() => atlases.filter((atlas) => atlas.saved), [atlases]);
   const unsavedDraft = useMemo(() => atlases.find((atlas) => !atlas.saved) || null, [atlases]);
+  const readOnlyShare = Boolean(shareId);
 
   const loadAccountAtlases = async (localCarry = []) => {
     const payload = await apiJson("/api/atlases");
@@ -1335,6 +1368,40 @@ export function App() {
   };
 
   useEffect(() => {
+    if (!shareId) return undefined;
+    let cancelled = false;
+    setShareLoading(true);
+    setShareError("");
+    apiJson(`/api/shares/${encodeURIComponent(shareId)}`, { method: "GET", headers: {} })
+      .then(({ share }) => {
+        if (cancelled) return;
+        const atlas = sanitizeAtlasGraph({ ...share.atlas, saved: false, readonly: true, syncStatus: "public-share" });
+        setAtlases([atlas]);
+        setActiveAtlasId(atlas.id);
+        setSelectedId(atlas.rootId);
+        setMode("understand");
+        setView({ x: 0, y: 0, scale: 1 });
+        setPanelOpen(true);
+        setActiveTab("overview");
+        setShareUrl(share.url || window.location.href);
+      })
+      .catch((error) => {
+        if (!cancelled) setShareError(error.message || "分享链接加载失败");
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setShareLoading(false);
+          setAuthReady(true);
+        }
+      });
+    return () => { cancelled = true; };
+  }, [shareId]);
+
+  useEffect(() => {
+    if (shareId) {
+      setAuthReady(true);
+      return undefined;
+    }
     let cancelled = false;
     apiJson("/api/auth/me", { method: "GET", headers: {} })
       .then(async ({ user }) => {
@@ -1357,15 +1424,15 @@ export function App() {
         if (!cancelled) setAuthReady(true);
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [shareId]);
 
   useEffect(() => {
-    if (!authReady || currentUser) return;
+    if (!authReady || currentUser || readOnlyShare) return;
     window.localStorage.setItem("atlas-guest-v5", JSON.stringify(atlases));
-  }, [atlases, authReady, currentUser]);
+  }, [atlases, authReady, currentUser, readOnlyShare]);
 
   useEffect(() => {
-    if (!authReady || !currentUser) return undefined;
+    if (!authReady || !currentUser || readOnlyShare) return undefined;
     const timer = window.setTimeout(() => {
       atlases.filter((atlas) => atlas.saved).forEach((atlas) => {
         const needsLocalConfirmation = atlas.syncStatus === "local-pending-login" || atlas.ownerId !== currentUser.id;
@@ -1381,7 +1448,7 @@ export function App() {
       });
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [atlases, authReady, currentUser]);
+  }, [atlases, authReady, currentUser, readOnlyShare]);
 
   useEffect(() => window.localStorage.setItem("atlas-preferred-model", JSON.stringify(selectedModel)), [selectedModel]);
   useEffect(() => window.localStorage.setItem("atlas-panel-width", JSON.stringify(panelWidth)), [panelWidth]);
@@ -1427,6 +1494,13 @@ export function App() {
   };
 
   const collapseAtlas = () => {
+    if (shareId) {
+      window.history.pushState({}, "", appHomeUrl());
+      setShareId(null);
+      setShareUrl("");
+      setShareError("");
+      setShareLoading(false);
+    }
     setActiveAtlasId(null);
     setSelectedId(null);
     setPanelOpen(false);
@@ -1435,6 +1509,7 @@ export function App() {
   };
 
   const deleteAtlas = (atlasId) => {
+    if (readOnlyShare) return;
     setAtlases((current) => current.filter((atlas) => atlas.id !== atlasId));
     if (currentUser) {
       apiJson(`/api/atlases/${encodeURIComponent(atlasId)}`, { method: "DELETE" }).catch((error) => setToast(error.message));
@@ -1444,6 +1519,7 @@ export function App() {
   };
 
   const saveAtlas = (atlasId = activeAtlasId, showToast = true) => {
+    if (readOnlyShare) return;
     if (!atlasId) return;
     if (!currentUser) {
       updateAtlas(atlasId, (atlas) => ({
@@ -1469,7 +1545,50 @@ export function App() {
     if (showToast) setToast("图谱已保存到“我的图谱”");
   };
 
+  const shareAtlas = async () => {
+    if (!activeAtlas || readOnlyShare || shareSaving) return;
+    if (!currentUser) {
+      setAuthMode("login");
+      setAuthOpen(true);
+      setToast("登录后才能生成公开分享链接");
+      return;
+    }
+    setShareSaving(true);
+    try {
+      const payload = await apiJson("/api/shares", {
+        method: "POST",
+        body: JSON.stringify({ atlas: activeAtlas }),
+      });
+      const url = payload.share?.url;
+      if (!url) throw new Error("分享链接生成失败");
+      setShareUrl(url);
+      let copied = false;
+      try {
+        await navigator.clipboard?.writeText(url);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+      setToast(copied ? "分享链接已复制；获得链接的人只能查看，不能生成或编辑" : "分享链接已生成，可在操作面板中复制");
+    } catch (error) {
+      setToast(error.message || "分享链接生成失败");
+    } finally {
+      setShareSaving(false);
+    }
+  };
+
+  const copyShareUrl = async () => {
+    if (!shareUrl) return;
+    try {
+      await navigator.clipboard?.writeText(shareUrl);
+      setToast("分享链接已复制");
+    } catch {
+      setToast("浏览器未允许自动复制，请手动复制链接");
+    }
+  };
+
   const openLibrary = () => {
+    if (readOnlyShare) return;
     if (!currentUser) {
       setAuthMode("login");
       setAuthOpen(true);
@@ -1480,6 +1599,7 @@ export function App() {
   };
 
   const submitAuth = async (form) => {
+    if (readOnlyShare) return;
     setAuthLoading(true);
     try {
       const localCarry = atlases;
@@ -1501,6 +1621,7 @@ export function App() {
   };
 
   const logout = async () => {
+    if (readOnlyShare) return;
     try {
       await apiJson("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
     } catch {
@@ -1525,6 +1646,7 @@ export function App() {
   };
 
   const generateAtlas = async (concept) => {
+    if (readOnlyShare) return;
     setModelLoading(true);
     try {
       const payload = await runConceptRequest(concept, selectedModel, false, false);
@@ -1547,6 +1669,7 @@ export function App() {
 
   const submitSearch = (event) => {
     event.preventDefault();
+    if (readOnlyShare) return;
     const concept = search.trim();
     if (!concept || modelLoading) return;
 
@@ -1565,6 +1688,10 @@ export function App() {
   };
 
   const expandNode = async (id) => {
+    if (readOnlyShare) {
+      setToast("公开分享为只读快照，不能继续发散");
+      return;
+    }
     if (!activeAtlas || expandingNodeId) return;
     const node = activeAtlas.nodes[id];
     if (!node) return;
@@ -1585,6 +1712,10 @@ export function App() {
   };
 
   const verifyNodeSection = async (nodeId, section) => {
+    if (readOnlyShare) {
+      setToast("公开分享为只读快照，不能发起学术核实");
+      return;
+    }
     if (!activeAtlas || verifyingSection) return;
     const node = activeAtlas.nodes[nodeId];
     if (!node || !["theory", "history", "debate"].includes(section)) return;
@@ -1622,15 +1753,17 @@ export function App() {
 
   const activateNode = (id, allowExpansion = false) => {
     if (!activeAtlas?.nodes[id]) return;
-    updateAtlas(activeAtlas.id, (atlas) => ({
-      ...atlas,
-      visits: { ...atlas.visits, [id]: (atlas.visits[id] || 0) + 1 },
-      updatedAt: new Date().toISOString(),
-    }));
+    if (!readOnlyShare) {
+      updateAtlas(activeAtlas.id, (atlas) => ({
+        ...atlas,
+        visits: { ...atlas.visits, [id]: (atlas.visits[id] || 0) + 1 },
+        updatedAt: new Date().toISOString(),
+      }));
+    }
     setSelectedId(id);
     setActiveTab("overview");
     setPanelOpen(true);
-    if (allowExpansion && !activeAtlas.expandedIds.includes(id)) expandNode(id);
+    if (!readOnlyShare && allowExpansion && !activeAtlas.expandedIds.includes(id)) expandNode(id);
   };
 
   const activateNodeAfterPointer = (id) => {
@@ -1742,6 +1875,7 @@ export function App() {
   const positionFor = (id) => activeAtlas?.nodePositions?.[mode]?.[id] || layoutPositions[id] || activeAtlas?.nodes[id]?.positions?.[mode] || ROOT_POSITION;
 
   const toggleSaved = () => {
+    if (readOnlyShare) return;
     if (!activeAtlas || !selectedNode) return;
     updateAtlas(activeAtlas.id, (atlas) => ({
       ...atlas,
@@ -1751,11 +1885,13 @@ export function App() {
   };
 
   const updateNote = (value) => {
+    if (readOnlyShare) return;
     if (!activeAtlas || !selectedNode) return;
     updateAtlas(activeAtlas.id, (atlas) => ({ ...atlas, notes: { ...atlas.notes, [selectedNode.id]: value }, updatedAt: new Date().toISOString() }));
   };
 
   const addCustomChild = (parentId, name) => {
+    if (readOnlyShare) return;
     if (!activeAtlas) return;
     const normalized = normalizeLabel(name);
     const duplicate = Object.values(activeAtlas.nodes).find((node) => normalizeLabel(node.label) === normalized);
@@ -1811,6 +1947,7 @@ export function App() {
   };
 
   const linkNodes = (sourceId, targetId, relation = "自定义关联") => {
+    if (readOnlyShare) return;
     if (!activeAtlas) return;
     if (!sourceId || !targetId || sourceId === targetId) {
       setToast("请选择两个不同的节点");
@@ -1846,6 +1983,7 @@ export function App() {
   };
 
   const deleteNode = (nodeId) => {
+    if (readOnlyShare) return;
     if (!activeAtlas || nodeId === activeAtlas.rootId) {
       setToast("根概念不能删除");
       return;
@@ -1890,6 +2028,7 @@ export function App() {
   };
 
   const resetCurrentAtlas = () => {
+    if (readOnlyShare) return;
     if (!activeAtlas) return;
     updateAtlas(activeAtlas.id, (atlas) => ({
       ...atlas,
@@ -1962,6 +2101,7 @@ export function App() {
   };
 
   const restoreLayout = () => {
+    if (readOnlyShare) return;
     if (!activeAtlas) return;
     updateAtlas(activeAtlas.id, (atlas) => {
       const nodePositions = { ...atlas.nodePositions };
@@ -2016,6 +2156,7 @@ export function App() {
   const zoomBy = (factor) => setView((current) => ({ ...current, scale: Math.min(1.6, Math.max(0.7, current.scale * factor)) }));
 
   const setModel = (model) => {
+    if (readOnlyShare) return;
     setSelectedModel(model);
     if (activeAtlas) updateAtlas(activeAtlas.id, (atlas) => ({ ...atlas, model, updatedAt: new Date().toISOString() }));
   };
@@ -2030,25 +2171,44 @@ export function App() {
           <strong>知识星图</strong>
           <span>探索，是人类的本质</span>
         </button>
-        {activeAtlas && (
+        {activeAtlas && !readOnlyShare && (
           <SearchComposer id="top-concept-search" value={search} onChange={setSearch} onSubmit={submitSearch} model={selectedModel} onModel={setModel} loading={modelLoading} compact />
         )}
         <div className="topbar-actions">
-          {activeAtlas && <button type="button" className="header-text-button" onClick={collapseAtlas}>收起当前图谱</button>}
-          {currentUser ? (
-            <button type="button" className="account-button" onClick={logout} title={`退出 ${currentUser.email}`}>
-              <span>{currentUser.name || currentUser.email}</span>
-              <i>退出</i>
-            </button>
+          {readOnlyShare ? (
+            <>
+              <span className="share-view-badge">公开分享 · 只读</span>
+              <button type="button" className="header-text-button" onClick={collapseAtlas}>返回首页</button>
+            </>
           ) : (
-            <button type="button" className="account-button" onClick={() => { setAuthMode("login"); setAuthOpen(true); }}>登录/注册</button>
+            <>
+              {activeAtlas && <button type="button" className="header-text-button" onClick={collapseAtlas}>收起当前图谱</button>}
+              {currentUser ? (
+                <button type="button" className="account-button" onClick={logout} title={`退出 ${currentUser.email}`}>
+                  <span>{currentUser.name || currentUser.email}</span>
+                  <i>退出</i>
+                </button>
+              ) : (
+                <button type="button" className="account-button" onClick={() => { setAuthMode("login"); setAuthOpen(true); }}>登录/注册</button>
+              )}
+              <button type="button" className="library-button" onClick={openLibrary}>我的图谱 <span>{currentUser ? savedAtlases.length : 0}</span></button>
+            </>
           )}
-          <button type="button" className="library-button" onClick={openLibrary}>我的图谱 <span>{currentUser ? savedAtlases.length : 0}</span></button>
         </div>
       </header>
 
       {!activeAtlas ? (
-        <main className="home-stage">
+        readOnlyShare ? (
+          <main className="share-state-stage">
+            <section className="share-state-card">
+              <span className="eyebrow">公开分享</span>
+              <h1>{shareLoading ? "正在打开这张知识星图" : "分享链接无法打开"}</h1>
+              <p>{shareLoading ? "正在载入只读图谱快照。获得链接的人可以阅读与缩放图谱，但不能调用模型生成或编辑内容。" : shareError || "这个分享链接不存在或已经失效。"}</p>
+              {!shareLoading && <button type="button" className="auth-primary" onClick={collapseAtlas}>返回首页</button>}
+            </section>
+          </main>
+        ) : (
+          <main className="home-stage">
           <section className="home-hero" aria-labelledby="home-title">
             <span className="eyebrow">一张从零开始生长的知识地图</span>
             <h1 id="home-title">理念之于事物，犹如星座之于星辰。</h1>
@@ -2072,7 +2232,9 @@ export function App() {
               </div>
             )}
           </section>
+          <footer className="home-signature" aria-label="powered by 楸宁"><span>powered by</span><strong>楸宁</strong></footer>
         </main>
+        )
       ) : (
         <>
           <main className="map-stage">
@@ -2114,35 +2276,49 @@ export function App() {
                     const expanded = activeAtlas.expandedIds.includes(id);
                     const inNeighborhood = focusNeighborhood.ids.has(id);
                     const dimmed = mode === "personal" ? false : !inNeighborhood || (currentFocus && node.branch !== currentFocus && node.branch !== "root" && !inNeighborhood);
-                    return <GraphNode key={id} node={node} root={id === activeAtlas.rootId} position={positionFor(id)} expanded={expanded} selected={selectedNode?.id === id} dimmed={dimmed} dragging={draggingNodeId === id} loading={expandingNodeId === id} personalStrength={(activeAtlas.visits[id] || 0) + (activeAtlas.savedIds.includes(id) ? 1 : 0) + (activeAtlas.notes[id] ? 1 : 0)} onActivate={activateNodeAfterPointer} onExpand={expandNode} onDragStart={startNodeDrag} onDragMove={moveNodeDrag} onDragEnd={endNodeDrag} />;
+                    return <GraphNode key={id} node={node} root={id === activeAtlas.rootId} position={positionFor(id)} expanded={expanded} selected={selectedNode?.id === id} dimmed={dimmed} dragging={draggingNodeId === id} loading={expandingNodeId === id} personalStrength={(activeAtlas.visits[id] || 0) + (activeAtlas.savedIds.includes(id) ? 1 : 0) + (activeAtlas.notes[id] ? 1 : 0)} readOnly={readOnlyShare} onActivate={activateNodeAfterPointer} onExpand={expandNode} onDragStart={startNodeDrag} onDragMove={moveNodeDrag} onDragEnd={endNodeDrag} />;
                   })}
                 </g>
               </g>
             </svg>
 
-            <div className="map-legend" aria-label="节点图例"><span><i className="legend-expanded" />已经探索</span><span><i className="legend-ghost" />未发散节点</span><span>单击查看 · 双击发散 · 可拖拽移动</span></div>
-            <div className="map-controls"><button type="button" onClick={() => zoomBy(0.88)}>缩小</button><button type="button" onClick={restoreLayout} disabled={layoutPending}>{layoutPending ? "动态排布中" : "重新排布"}</button><button type="button" onClick={() => zoomBy(1.12)}>放大</button></div>
+            <div className="map-legend" aria-label="节点图例"><span><i className="legend-expanded" />已经探索</span><span><i className="legend-ghost" />未发散节点</span><span>{readOnlyShare ? "公开分享 · 单击查看 · 可缩放平移" : "单击查看 · 双击发散 · 可拖拽移动"}</span></div>
+            <div className="map-controls"><button type="button" onClick={() => zoomBy(0.88)}>缩小</button>{!readOnlyShare && <button type="button" onClick={restoreLayout} disabled={layoutPending}>{layoutPending ? "动态排布中" : "重新排布"}</button>}<button type="button" onClick={() => zoomBy(1.12)}>放大</button></div>
             <div className={`stage-actions ${actionRailOpen ? "is-open" : ""}`}>
               <button type="button" className="stage-actions-toggle" aria-expanded={actionRailOpen} aria-controls="stage-action-menu" onClick={() => setActionRailOpen((open) => !open)}><span>{actionRailOpen ? "收起操作" : "图谱操作"}</span><i aria-hidden="true" /></button>
               {actionRailOpen && <div className="stage-actions-menu" id="stage-action-menu">
-                <button type="button" className={`save-graph-button ${activeAtlas.saved ? "is-saved" : ""} ${graphSavePendingLogin ? "is-pending-login" : ""}`} onClick={() => saveAtlas(activeAtlas.id)} disabled={activeAtlas.saved && !graphSavePendingLogin}>{graphSaveLabel}</button>
-                <button type="button" className="why-button" onClick={() => setRationaleOpen(true)}>为什么是这些概念？</button>
-                {!panelOpen && <button type="button" className="reset-button" onClick={() => setPanelOpen(true)}>打开阅读层</button>}
-                <button type="button" className="reset-button" onClick={resetCurrentAtlas}>重置这张图</button>
-                <button type="button" className="reset-button collapse-stage-button" onClick={collapseAtlas}>收起图谱</button>
+                {readOnlyShare ? (
+                  <>
+                    <div className="share-readonly-note">这是公开只读快照，不能调用模型生成或编辑图谱。</div>
+                    {shareUrl && <button type="button" className="share-graph-button" onClick={copyShareUrl}>复制分享链接</button>}
+                    <button type="button" className="why-button" onClick={() => setRationaleOpen(true)}>为什么是这些概念？</button>
+                    {!panelOpen && <button type="button" className="reset-button" onClick={() => setPanelOpen(true)}>打开阅读层</button>}
+                    <button type="button" className="reset-button collapse-stage-button" onClick={collapseAtlas}>返回首页</button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" className={`save-graph-button ${activeAtlas.saved ? "is-saved" : ""} ${graphSavePendingLogin ? "is-pending-login" : ""}`} onClick={() => saveAtlas(activeAtlas.id)} disabled={activeAtlas.saved && !graphSavePendingLogin}>{graphSaveLabel}</button>
+                    <button type="button" className="share-graph-button" onClick={shareAtlas} disabled={shareSaving}>{shareSaving ? "生成链接中" : shareUrl ? "更新并复制分享链接" : "分享图谱"}</button>
+                    {shareUrl && <a className="share-link-chip" href={shareUrl} target="_blank" rel="noreferrer">打开分享页</a>}
+                    <button type="button" className="why-button" onClick={() => setRationaleOpen(true)}>为什么是这些概念？</button>
+                    {!panelOpen && <button type="button" className="reset-button" onClick={() => setPanelOpen(true)}>打开阅读层</button>}
+                    <button type="button" className="reset-button" onClick={resetCurrentAtlas}>重置这张图</button>
+                    <button type="button" className="reset-button collapse-stage-button" onClick={collapseAtlas}>收起图谱</button>
+                  </>
+                )}
               </div>}
             </div>
           </main>
 
           {panelOpen && selectedNode && <div className="panel-resizer" role="separator" aria-orientation="vertical" aria-label="拖拽调整阅读层宽度" onPointerDown={startPanelResize} onPointerMove={movePanelResize} onPointerUp={endPanelResize} onPointerCancel={endPanelResize} />}
-          {panelOpen && selectedNode && <DetailPanel atlas={activeAtlas} node={selectedNode} incomingEdge={incomingEdge} activeTab={activeTab} onTab={setActiveTab} saved={activeAtlas.savedIds.includes(selectedNode.id)} onSave={toggleSaved} canDelete={selectedNode.id !== activeAtlas.rootId} onDeleteNode={deleteNode} note={activeAtlas.notes[selectedNode.id] || ""} onNote={updateNote} onClose={() => setPanelOpen(false)} onJump={(id) => activateNode(id, false)} expanding={expandingNodeId === selectedNode.id} onExpand={expandNode} onAddChild={addCustomChild} onLinkNodes={linkNodes} verifyingSection={verifyingSection} onVerifySection={(section) => verifyNodeSection(selectedNode.id, section)} />}
+          {panelOpen && selectedNode && <DetailPanel atlas={activeAtlas} node={selectedNode} incomingEdge={incomingEdge} activeTab={activeTab} onTab={setActiveTab} saved={activeAtlas.savedIds.includes(selectedNode.id)} onSave={toggleSaved} canDelete={selectedNode.id !== activeAtlas.rootId} onDeleteNode={deleteNode} note={activeAtlas.notes[selectedNode.id] || ""} onNote={updateNote} onClose={() => setPanelOpen(false)} onJump={(id) => activateNode(id, false)} expanding={expandingNodeId === selectedNode.id} onExpand={expandNode} onAddChild={addCustomChild} onLinkNodes={linkNodes} verifyingSection={verifyingSection} onVerifySection={(section) => verifyNodeSection(selectedNode.id, section)} readOnly={readOnlyShare} />}
           {rationaleOpen && <SelectionRationale atlas={activeAtlas} nodeId={selectedNode?.id || activeAtlas.rootId} onClose={() => setRationaleOpen(false)} />}
         </>
       )}
 
-      {libraryOpen && <AtlasLibrary atlases={savedAtlases} activeId={activeAtlasId} onOpen={openAtlas} onDelete={deleteAtlas} onClose={() => setLibraryOpen(false)} />}
-      {authOpen && <AuthDialog mode={authMode} onMode={setAuthMode} onSubmit={submitAuth} onClose={() => setAuthOpen(false)} loading={authLoading} />}
-      {pendingSearch && unsavedDraft && <UnsavedDraftDialog atlas={unsavedDraft} onSave={() => { const concept = pendingSearch; saveAtlas(unsavedDraft.id, false); setPendingSearch(null); generateAtlas(concept); }} onDiscard={() => { const concept = pendingSearch; setAtlases((current) => current.filter((atlas) => atlas.id !== unsavedDraft.id)); if (activeAtlasId === unsavedDraft.id) collapseAtlas(); setPendingSearch(null); generateAtlas(concept); }} onCancel={() => setPendingSearch(null)} />}
+      {!readOnlyShare && libraryOpen && <AtlasLibrary atlases={savedAtlases} activeId={activeAtlasId} onOpen={openAtlas} onDelete={deleteAtlas} onClose={() => setLibraryOpen(false)} />}
+      {!readOnlyShare && authOpen && <AuthDialog mode={authMode} onMode={setAuthMode} onSubmit={submitAuth} onClose={() => setAuthOpen(false)} loading={authLoading} />}
+      {!readOnlyShare && pendingSearch && unsavedDraft && <UnsavedDraftDialog atlas={unsavedDraft} onSave={() => { const concept = pendingSearch; saveAtlas(unsavedDraft.id, false); setPendingSearch(null); generateAtlas(concept); }} onDiscard={() => { const concept = pendingSearch; setAtlases((current) => current.filter((atlas) => atlas.id !== unsavedDraft.id)); if (activeAtlasId === unsavedDraft.id) collapseAtlas(); setPendingSearch(null); generateAtlas(concept); }} onCancel={() => setPendingSearch(null)} />}
       <div className={`toast ${toast ? "is-visible" : ""}`} role="status" aria-live="polite">{toast}</div>
     </div>
   );
