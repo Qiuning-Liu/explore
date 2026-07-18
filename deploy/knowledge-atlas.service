@@ -1,0 +1,21 @@
+[Unit]
+Description=Knowledge Atlas Explore
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/knowledge-atlas
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/knowledge-atlas/knowledge-atlas.env
+ExecStart=/usr/bin/npm run start
+Restart=always
+RestartSec=5
+
+# Keep the service constrained while allowing app code and account data writes.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/opt/knowledge-atlas /var/lib/knowledge-atlas
+
+[Install]
+WantedBy=multi-user.target
